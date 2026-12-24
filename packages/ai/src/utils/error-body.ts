@@ -12,6 +12,10 @@
 // composes into its display string. The `messageCarriesBody` flag captures the
 // Anthropic / `@google/genai` happy path where the SDK already folded the body
 // into the message, so providers can preserve it without double-printing.
+//
+// The SDK errors also keep the response headers. The rate limit headers are the
+// only ones worth showing: a 429 body says the limit was hit, the headers say
+// which limit (requests or tokens) and how much of it is left.
 
 import { ownedSlice } from "./text.ts";
 
@@ -26,11 +30,14 @@ export interface NormalizedProviderError {
 	message: string;
 	/** True when `message` already contains the body (no separate body to add). */
 	messageCarriesBody: boolean;
+	/** Rate limit response headers, lowercase names in wire order. Absent when the response sent none. */
+	rateLimitHeaders?: Record<string, string>;
 }
 
 type SdkErrorShape = Error & {
 	statusCode?: unknown;
 	status?: unknown;
+	headers?: unknown;
 	body?: unknown;
 	error?: unknown;
 	$metadata?: { httpStatusCode?: unknown };
@@ -53,7 +60,27 @@ export function normalizeProviderError(error: unknown): NormalizedProviderError 
 		body,
 		message,
 		messageCarriesBody,
+		rateLimitHeaders: extractRateLimitHeaders(sdkError),
 	} satisfies NormalizedProviderError;
+}
+
+// `x-ratelimit-*` (OpenAI and OpenAI-compatible gateways), `anthropic-ratelimit-*`,
+// and the standard delay hints.
+const RATE_LIMIT_HEADER_NAME = /^(?:x-|anthropic-)?ratelimit-|^retry-after(?:-ms)?$/;
+
+/**
+ * Read the rate limit headers off an SDK error. Only a `Headers` instance is
+ * read: that is what the OpenAI and Anthropic SDK errors and `json-request`
+ * errors carry.
+ */
+function extractRateLimitHeaders(error: SdkErrorShape): Record<string, string> | undefined {
+	if (!(error.headers instanceof Headers)) return undefined;
+	const result: Record<string, string> = {};
+	for (const [name, value] of error.headers.entries()) {
+		const lowerName = name.toLowerCase();
+		if (RATE_LIMIT_HEADER_NAME.test(lowerName)) result[lowerName] = value;
+	}
+	return Object.keys(result).length > 0 ? result : undefined;
 }
 
 const MAX_CAUSE_DEPTH = 5;
@@ -153,8 +180,19 @@ function isPlainNonEmptyObject(value: unknown): boolean {
  *
  * - no prefix: `"<status>: <body>"`
  * - prefix:    `"<prefix> (<status>): <body>"`
+ *
+ * Rate limit headers, when the response sent any, follow on a second line:
+ * `"429: {...}\n[x-ratelimit-remaining-tokens: 0]"`.
  */
 export function formatProviderError(norm: NormalizedProviderError, prefix?: string): string {
+	const text = formatStatusAndBody(norm, prefix);
+	const headers = norm.rateLimitHeaders;
+	if (headers === undefined) return text;
+	const entries = Object.entries(headers).map(([name, value]) => `${name}: ${value}`);
+	return `${text}\n[${entries.join(", ")}]`;
+}
+
+function formatStatusAndBody(norm: NormalizedProviderError, prefix?: string): string {
 	if (norm.messageCarriesBody || norm.status === undefined || norm.body === undefined) {
 		return prefix !== undefined && norm.status !== undefined
 			? `${prefix} (${norm.status}): ${norm.message}`

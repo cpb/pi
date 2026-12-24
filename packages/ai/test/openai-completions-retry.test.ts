@@ -137,4 +137,30 @@ describe("openai-completions provider retries", () => {
 		expect(result.errorMessage).toContain("rate limited");
 		expect(mockState.requestOptions).toEqual([expect.objectContaining({ maxRetries: 0 })]);
 	});
+
+	it("keeps the rate limit headers in the error message", async () => {
+		const body = {
+			message: "Rate limit exceeded",
+			type: "rate_limit_error",
+			param: null,
+			code: "rate_limit_exceeded",
+		};
+		mockState.requestErrors = [
+			Object.assign(new Error("429 Too Many Requests"), {
+				status: 429,
+				error: body,
+				headers: new Headers({
+					"content-type": "application/json",
+					"x-ratelimit-limit-tokens": "500000",
+					"x-ratelimit-remaining-tokens": "0",
+				}),
+			}),
+		];
+
+		const result = await consume();
+
+		expect(result.errorMessage).toBe(
+			`429: ${JSON.stringify(body)}\n[x-ratelimit-limit-tokens: 500000, x-ratelimit-remaining-tokens: 0]`,
+		);
+	});
 });

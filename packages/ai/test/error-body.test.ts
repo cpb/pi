@@ -33,6 +33,40 @@ describe("normalizeProviderError", () => {
 		expect(norm.messageCarriesBody).toBe(false);
 	});
 
+	it("reads only the rate limit headers off an openai APIError", () => {
+		const headers = new Headers({
+			"Content-Type": "application/json",
+			"X-Ratelimit-Limit-Requests": "240",
+			"x-ratelimit-remaining-tokens": "0",
+			"anthropic-ratelimit-requests-remaining": "3",
+			"Retry-After": "12",
+			"retry-after-ms": "12000",
+			"x-request-id": "req-1",
+		});
+		const error = Object.assign(new Error("429 Too Many Requests"), { status: 429, headers });
+
+		const norm = normalizeProviderError(error);
+
+		expect(norm.rateLimitHeaders).toEqual({
+			"x-ratelimit-limit-requests": "240",
+			"x-ratelimit-remaining-tokens": "0",
+			"anthropic-ratelimit-requests-remaining": "3",
+			"retry-after": "12",
+			"retry-after-ms": "12000",
+		});
+	});
+
+	it("leaves rate limit headers unset when the response sent none", () => {
+		const withOtherHeaders = Object.assign(new Error("403 status code (no body)"), {
+			status: 403,
+			headers: new Headers({ "content-type": "application/json" }),
+		});
+		const withoutHeaders = Object.assign(new Error("403 status code (no body)"), { status: 403 });
+
+		expect(normalizeProviderError(withOtherHeaders).rateLimitHeaders).toBeUndefined();
+		expect(normalizeProviderError(withoutHeaders).rateLimitHeaders).toBeUndefined();
+	});
+
 	it("reads the parsed body off an openai APIError when the message is opaque", () => {
 		// makeMessage(status, error, message) yields "<status> status code (no body)"
 		// when the parsed body is unparsed, while the body stays on error.error.
@@ -233,6 +267,36 @@ describe("formatProviderError", () => {
 		const norm = normalizeProviderError({ reason: "boom" });
 
 		expect(formatProviderError(norm)).toBe('{"reason":"boom"}');
+	});
+
+	it("appends rate limit headers on a second line", () => {
+		// A Baseten 429: the body names the limit, the headers say which one ran out.
+		const body =
+			'{"message":"Rate limit exceeded","type":"rate_limit_error","param":null,"code":"rate_limit_exceeded"}';
+		const norm = normalizeProviderError(
+			Object.assign(new Error("429 status code (no body)"), {
+				status: 429,
+				error: JSON.parse(body),
+				headers: new Headers({ "x-ratelimit-limit-tokens": "500000", "x-ratelimit-remaining-tokens": "0" }),
+			}),
+		);
+
+		expect(formatProviderError(norm)).toBe(
+			`429: ${body}\n[x-ratelimit-limit-tokens: 500000, x-ratelimit-remaining-tokens: 0]`,
+		);
+	});
+
+	it("appends rate limit headers after a message that already carries the body", () => {
+		const norm = normalizeProviderError(
+			Object.assign(new Error('{"error":"rate limited"}'), {
+				status: 429,
+				headers: new Headers({ "Retry-After": "30" }),
+			}),
+		);
+
+		expect(formatProviderError(norm, "OpenAI API error")).toBe(
+			'OpenAI API error (429): {"error":"rate limited"}\n[retry-after: 30]',
+		);
 	});
 });
 
