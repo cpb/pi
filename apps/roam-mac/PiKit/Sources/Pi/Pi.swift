@@ -9,7 +9,8 @@
 // of the Radius account the default Pi is signed in to (RadiusSource.swift) is named by where Radius keeps it: its
 // gateway, its organization and its Radius server id. A Pi of this Mac that registered with Radius says its server id
 // (`radiusServer`), so the directory makes one Pi of it and the account's own Pi of that id, this Mac's; while it runs,
-// it is named by the name an owner gave it at Radius, if any (ThisMacSource.swift).
+// it is named by the name an owner gave it at Radius, if any (ThisMacSource.swift). A direct connection is named
+// by its origin, but identified by its sign-in's data store: a replacement at that origin may be another person's.
 
 import Foundation
 
@@ -24,6 +25,8 @@ public struct Pi: Identifiable, Hashable, Sendable {
 		case local(name: String)
 		/// A Pi of a Radius account: its gateway (an address), its organization's id and its Radius server id.
 		case radius(gateway: String, organization: String, server: String)
+		/// A direct connection, by the data store made for its sign-in (DirectSource.swift).
+		case direct(storeID: UUID)
 	}
 
 	/// A Pi's state, as its source last saw it.
@@ -56,6 +59,8 @@ public struct Pi: Identifiable, Hashable, Sendable {
 		/// Through Radius (RadiusConnection.swift): its gateway, its organization's id and its Radius server id, opened
 		/// by the Pi in the data directory `via`, the one signed in to the account (the default Pi).
 		case radius(gateway: String, organization: String, server: String, via: URL)
+		/// The saved HTTPS origin and its sign-in's own website data store (DirectConnection.swift).
+		case direct(origin: String, storeID: UUID)
 	}
 
 	/// Its identity.
@@ -118,11 +123,14 @@ extension Pi.ID {
 		switch self {
 		case .local(let name): name
 		case .radius(_, _, let server): String(server.prefix { $0 != "-" })
+		case .direct: String(localized: "Direct Connections", bundle: .module)
 		}
 	}
 
 	/// How a window reaches it where no source says: a Pi of this Mac at its data directory in the Pis folder of `home`,
 	/// a Radius Pi through the default Pi's Radius connection (RadiusConnection.swift).
+	///
+	/// A direct connection no longer listed has no origin: the window's restored value alone can never open it.
 	func presumedRoute(home: URL = .homeDirectory) -> Pi.Route {
 		switch self {
 		case .local(let name):
@@ -131,19 +139,21 @@ extension Pi.ID {
 			.radius(
 				gateway: gateway, organization: organization, server: server,
 				via: Pi.dataDirectory(of: Pi.defaultName, home: home))
+		case .direct(let storeID):
+			.direct(origin: "", storeID: storeID)
 		}
 	}
 
 	/// The command that starts it in Terminal: `pi-roam` for the default Pi, else `pi-roam --pi <name>`; none for a
 	/// name Pi Roam does not take (a value restored from another version, say), which Pi Roam would refuse, and none
-	/// for a Radius Pi, which runs elsewhere.
+	/// for a Pi reached through Radius or directly.
 	///
 	/// A name Pi Roam takes needs no quoting: it holds nothing the shell reads.
 	var command: String? {
 		switch self {
 		case .local(Pi.defaultName): "pi-roam"
 		case .local(let name) where Pi.isPiName(name): "pi-roam --pi \(name)"
-		case .local, .radius: nil
+		case .local, .radius, .direct: nil
 		}
 	}
 }

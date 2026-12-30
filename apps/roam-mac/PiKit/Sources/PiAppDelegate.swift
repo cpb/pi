@@ -1,5 +1,5 @@
 // The app's delegate: it holds the move to Applications (AppMove.swift), the starts of this Mac's Pis (LocalPis.swift),
-// the directory of Pis (PiDirectory.swift: This Mac's and the default Pi's Radius account's), the app's updater
+// the directory of Pis (PiDirectory.swift: This Mac, direct connections and the Radius account), the app's updater
 // (Updater.swift), the pages' downloads (Downloads.swift), whether the app goes on in the background
 // (Background.swift), the menu bar item's Radius account (RadiusAccountSignIn.swift) and the menu bar item
 // (MenuBarItem.swift) for the app's life, and runs the launch's steps in their order once the app finished launching,
@@ -8,7 +8,7 @@
 // Dock (Background.swift); then the move; then, unless the app moved and quits, the updater's start, only where the app
 // stays unasked (a writable volume: from a read-only one Sparkle cannot replace the app, yet a failed check counts as
 // its last), the start of the Pis the person left switched on (the default Pi, at login every one: LocalPis.swift) and
-// the directory's first refresh (nothing lists Pis before: from a disk image it would copy the runtime before the
+// the directory's first refresh (no pi-roam list before: from a disk image it would copy the runtime before the
 // move). It gives the Dock its menu of Pis (PiMenuContent.swift): a pick brings forward a window showing that Pi, else
 // opens one (HIG, Dock menus); with ⌥, a new one. AppKit asks for it as the menu opens, which the directory takes as a
 // menu opening (AppKit may tell no menu's tracking for the Dock's).
@@ -56,10 +56,10 @@ public final class PiAppDelegate: NSObject, NSApplicationDelegate {
 	/// Opens the Pis' pages the app's deep links name: each its Pi's window, or nothing.
 	private let linkOpener: LinkOpener
 
-	/// The delegate of the app: the starts of its Pis, its directory of This Mac's Pis and the default Pi's Radius
-	/// account's, its move to Applications, its updater, its background, its Radius account and its link opener (the
-	/// bundle identifier the scheme), of the main bundle; the starts and This Mac's pi-roam share one copy of the
-	/// runtime.
+	/// The delegate of the app: the starts of its Pis, its directory of This Mac's Pis, direct connections and the
+	/// default Pi's Radius account's Pis, its move to Applications, its updater, its background, its Radius account and
+	/// its link opener (the bundle identifier the scheme), of the main bundle; the starts and This Mac's pi-roam share
+	/// one copy of the runtime.
 	public override convenience init() {
 		let copies = RuntimeCopies.forApp()
 		let payload = RuntimeCopies.payload(in: .main)
@@ -67,7 +67,7 @@ public final class PiAppDelegate: NSObject, NSApplicationDelegate {
 		let thisMac = ThisMacSource(roam: .forApp(payload: payload, copies: copies, bundle: .main))
 		let radius = RadiusSource(defaultPi: localPis.defaultPi.channel)
 		let opener = WindowOpener()
-		let directory = PiDirectory(sources: [thisMac, radius], localPis: localPis)
+		let directory = PiDirectory(sources: [thisMac, DirectSource(), radius], localPis: localPis)
 		let background = Background(actions: .app(directory: directory, localPis: localPis))
 		let windows = OpenWindows()
 		// The app's URL scheme is its bundle identifier (App/Info.plist).
@@ -180,6 +180,7 @@ public final class PiAppDelegate: NSObject, NSApplicationDelegate {
 			}
 			localPis.launched(login: login)
 			directory.launched()
+			if let direct = directory.direct { Task { await direct.resumeCleanup() } }
 		}
 	}
 
@@ -187,7 +188,8 @@ public final class PiAppDelegate: NSObject, NSApplicationDelegate {
 	/// refreshes.
 	public func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
 		directory.dockMenuOpened()
-		return NSHostingMenu(rootView: DockMenu(directory: directory, windows: windows))
+		let menu = DockMenu(directory: directory, windows: windows).environment(\.openPairedPi, pairedPiOpener)
+		return NSHostingMenu(rootView: menu)
 	}
 }
 

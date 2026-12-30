@@ -9,13 +9,13 @@
 // load). A result of a sign-in before, or of a run given up, belongs to no window any more and is dropped.
 //
 // So the model signs in (asks the Pi's connection, PiConnection.swift, for its origin, again while no Pi answers as the
-// connection's `waiting` says: every second for a Pi of this Mac; for one through Radius after 5 s, twice as long each
-// time up to a minute, only while someone can see the window, and at once, from 5 s again, as the person turns to it;
-// checks the sign-in kept
-// in the Pi's own data store, and redeems a sign-in link only when none is kept or the kept one is refused, by its turn
-// among the Pi's windows, SignInGroup.swift), and loads the window's last known route (the route it last showed of the
-// Pi, else its root) once the window's safe areas are measured, so the app has values to answer the page's `hello`
-// with. The page shows only once it said `ready` to the latest `hello` the app sent; until then, and again for each new
+// connection's `waiting` says: every second for a Pi of this Mac; for a remote Pi after 5 s, twice as long each time
+// up to a minute, only while someone can see the window, and at once, from 5 s again, as the person turns to it;
+// checks the sign-in kept in the Pi's own data store, and, if the connection can issue a link, redeems one when none
+// is kept or the kept one is refused, by its turn among the Pi's windows, SignInGroup.swift), and loads the window's
+// last known route (the route it last showed of the Pi, else its root) once the window's safe areas are measured, so
+// the app has values to answer the page's `hello` with. The page shows only once it said `ready` to the latest
+// `hello` the app sent; until then, and again for each new
 // document and each page `hello` or `bye`, the view covers it. The bridge trusts the Pi the state names and speaks
 // while the state does (`followBridge`); the view follows the state after each transition.
 //
@@ -157,6 +157,9 @@ final class PageModel: SignInGroup.Member {
 	@ObservationIgnored let storeID: UUID
 	/// How the window reaches its Pi.
 	@ObservationIgnored let connection: any PiConnection
+	/// The direct pairing this page reports to until it goes away, and the order of its load among the Pi's windows.
+	@ObservationIgnored weak var direct: DirectHealth?
+	@ObservationIgnored private var directLoad: Int?
 	/// The app's messages to the page.
 	@ObservationIgnored private let outbox: BridgeOutbox
 	/// The web view and the window, held weakly: they hold this model.
@@ -183,6 +186,8 @@ final class PageModel: SignInGroup.Member {
 		_ machine: WindowMachine, connection: any PiConnection, storeID: UUID, outbox: BridgeOutbox,
 		clock: any Clock<Duration> = ContinuousClock()
 	) {
+		var machine = machine
+		machine.canIssueSignInLink = connection.canIssueSignInLink
 		self.machine = machine
 		self.connection = connection
 		self.storeID = storeID
@@ -269,7 +274,9 @@ final class PageModel: SignInGroup.Member {
 	/// or the Pi asked at once; nothing while signed out or signing in.
 	func reload() {
 		switch state.reload {
-		case .inPlace: view?.reload()
+		case .inPlace:
+			directLoad = direct?.begin()
+			view?.reload()
 		case .signIn: signIn()
 		case .askAgain: askAgain()
 		case nil: break
@@ -332,6 +339,7 @@ final class PageModel: SignInGroup.Member {
 		if case .reload(let origin, let fallback) = deferredLoad {
 			deferredLoad = .load(origin: origin, route: route ?? fallback)
 		}
+		directLoad = direct?.begin()
 		apply(.navigationStarted)
 	}
 
@@ -372,10 +380,15 @@ final class PageModel: SignInGroup.Member {
 			if state.isSigningIn { apply(.navigationEnded(settled: !view.isLoading)) }
 			apply(.crashed)
 		case .beforeCommit(let error):
-			navigationFailed(lost: Self.unreachable(error))
+			let lost = Self.unreachable(error)
+			if lost { report(.notAnswering) }
+			navigationFailed(lost: lost)
 		case .afterCommit(let error):
 			// The document it cut off may never say `ready`.
-			if Self.unreachable(error) { apply(.cutOff) }
+			if Self.unreachable(error) {
+				report(.notAnswering)
+				apply(.cutOff)
+			}
 			navigationFailed(lost: false)
 		}
 	}
@@ -489,9 +502,16 @@ final class PageModel: SignInGroup.Member {
 		default:
 			break
 		}
+		// A direct origin is only a saved address. A completed sign-in document and check (even a refusal) or
+		// a ready the table accepted is an answer. Show anyway and a stale ready are not.
+		switch (event, before, state) {
+		case (.checked(.failed), .checking, _): report(.notAnswering)
+		case (.checked, .checking, _), (.ready, .loading, .shown): report(.running)
+		default: break
+		}
 		followAnswers(from: before)
-		// A sign-in only counts while a run does its steps.
-		follow(signing: state.isSigningIn && pending != nil)
+		// Only windows that can ask for a link have a sign-in to share, and only while a run does its steps.
+		follow(signing: machine.canIssueSignInLink && state.isSigningIn && pending != nil)
 		switch (before, state) {
 		case (.loading, _):
 			break
@@ -545,6 +565,12 @@ final class PageModel: SignInGroup.Member {
 		return false
 	}
 
+	/// A page may outlive its window or a run: late callbacks must not change another window's dot.
+	private func report(_ state: Pi.State) {
+		guard pending != nil, view != nil, let directLoad else { return }
+		direct?.report(state, load: directLoad)
+	}
+
 	/// Asks the directory anew when the Pi stops answering: as the window enters its first wait for the Pi since the Pi
 	/// answered or the window opened, not at each second's wait after it (the table asks the Pi again every second).
 	///
@@ -573,6 +599,8 @@ final class PageModel: SignInGroup.Member {
 	/// Starts the load `effect` asks for, instead of any load waiting.
 	private func start(_ effect: WindowState.Effect) {
 		deferredLoad = nil
+		// WebKit may miss the start of a load after a navigation failure. Number the app's own loads here too.
+		directLoad = direct?.begin()
 		switch effect {
 		case .open(let origin):
 			view?.load(

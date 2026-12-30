@@ -15,9 +15,10 @@
 // `localStorage["pi.sign-in"]`, shared by the Pi's windows as by a browser's tabs. A window opens `/_pi-roam/signed-in`
 // (`opening`), checks the kept sign-in there (`checking`), redeems an owner link only when none is kept or the kept one
 // is refused (`redeeming`), then measures the window and loads its last known route (`route`; the Pi's root when there
-// is none). A page that says `signedOut` (it has no sign-in: ERNDL-1474, section 6, `signIn`) with the number of the
-// latest `hello` or a newer one (told by number, as `ready`) puts the window in `signedOut`, whose cover offers Sign
-// in; the `ready` after it does not uncover it. One heard during a navigation away waits for its end, as a `ready`
+// is none). A direct connection cannot issue a link: a missing or refused sign-in goes straight to `signedOut`, where
+// the cover explains how to add the connection again. A page that says `signedOut` (ERNDL-1474, section 6) with the
+// latest `hello`'s number or a newer one (as `ready`) puts the window in `signedOut` too; the `ready` after it does
+// not uncover it. One heard during a navigation away waits for its end, as a `ready`
 // meanwhile does: a commit drops it, an end without one applies it, also after Show anyway and under the fallback; a
 // crash and a sign-in drop it with their document. Every state past `connecting` and `waitingForPi` names the Pi's
 // origin: the bridge, the navigation decider and the dialogs trust what the state names, and nothing else
@@ -66,6 +67,8 @@ import Foundation
 struct WindowMachine: Equatable {
 	/// What the window shows.
 	private(set) var state = WindowState.connecting
+	/// Whether the connection can sign in again without the person supplying a new link.
+	var canIssueSignInLink = true
 	/// An automatic recovery since the last page shown: a failure that finds it set goes to the fallback.
 	private(set) var recovered = false
 	/// The last known route: path, query and fragment of the Pi's page, never one under Pi Roam's own prefixes
@@ -108,6 +111,7 @@ struct WindowMachine: Equatable {
 		case .signInStarted(let route):
 			// One sign-in at a time: a sign-in under way goes on.
 			guard !state.isSigningIn else { return [] }
+			if case .signedOut = state, !canIssueSignInLink { return [] }
 			return signIn(route)
 		case .connected, .noPi, .waited, .checked, .redeemed:
 			return signingIn(event)
@@ -214,7 +218,12 @@ struct WindowMachine: Equatable {
 		case (.checking(let origin), .checked(let checked)):
 			switch checked {
 			case .valid(let measured): return signedIn(origin, measured: measured)
-			case .none, .refused: return redeem(origin, refusedOnce: false)
+			case .none, .refused:
+				guard canIssueSignInLink else {
+					state = .signedOut(origin: origin)
+					return []
+				}
+				return redeem(origin, refusedOnce: false)
 			case .failed: return unreachable(origin, document: false, before: [])
 			}
 		case (.redeeming(let origin, let refusedOnce), .redeemed(let redeemed)):
@@ -510,7 +519,7 @@ enum WindowState: Equatable {
 	case checking(origin: URL)
 	/// Redeeming a fresh owner link; `refusedOnce`: the link before was refused (used up meanwhile).
 	case redeeming(origin: URL, refusedOnce: Bool)
-	/// The page said it has no sign-in: the cover offers Sign in.
+	/// No sign-in: the cover offers Sign In, or explains how to supply a new device link.
 	case signedOut(origin: URL)
 	/// Signed in: the route loads once the window's first safe areas are measured; a page `hello` or a commit of a
 	/// document of the Pi meanwhile (`helloOwed`) has the app say `hello` then, once it has values to say it with

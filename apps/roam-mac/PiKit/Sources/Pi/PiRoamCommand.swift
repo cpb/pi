@@ -1,10 +1,10 @@
 // The pi-roam command the app runs to ask about this Mac's Pis (`pi-roam list --json`, ThisMacSource.swift: Pi Roam
 // owns what a Pi is). A Release app runs its runtime copy's pi-roam with the copy's Node: the copy the start of the Pi
 // makes (RuntimeCopies.swift), made when first needed. A Debug build carries no payload: it runs its checkout's
-// `apps/roam/src/bin.ts` from source with the first Node on the login shell's `PATH` (LoginEnvironment.swift: an
-// interactive shell, so a Node nvm sets up in `.zshrc` too), else Homebrew's (a developer's Node without setup, from
-// code the app has). It knows its checkout from its Info.plist's `PiCheckout`, which only a Debug build sets
-// (Config/App.xcconfig): the build, not a mode, says where its sources are, and a Release app carries none.
+// `apps/roam/src/bin.ts` with the first compatible Node on the login shell's `PATH` (LoginEnvironment.swift: an
+// interactive shell, so a Node nvm sets up in `.zshrc` too), else Homebrew's. It knows its checkout from its
+// Info.plist's `PiCheckout`, which only a Debug build sets (Config/App.xcconfig): the build, not a mode, says where
+// its sources are, and a Release app carries none.
 //
 // Every run is bounded (ChildProcess.swift), from the home folder. A Release app's pi-roam runs in the app's own
 // environment: a list starts no program, and the login shell (a second, the person's profile) is not worth reading per
@@ -25,7 +25,7 @@ enum PiRoamCommandError: Error, Equatable {
 	case noPiRoam
 	/// The checkout has no `apps/roam/src/bin.ts`.
 	case noCheckout(URL)
-	/// No Node: none on the login shell's `PATH`, none of Homebrew's.
+	/// No compatible Node on the login shell's `PATH` or among Homebrew's.
 	case noNode
 }
 
@@ -46,27 +46,31 @@ final class PiRoamCommand {
 	let program: Program
 	/// The home folder pi-roam runs with and from: the app's (`URL.homeDirectory`).
 	private let home: URL
-	/// The Node a checkout's pi-roam runs with when the login shell's `PATH` has none.
-	private let fallbackNode: URL
+	/// The Nodes to try when the login shell's `PATH` has none the checkout can use.
+	private let fallbackNodes: [URL]
 	/// The login shell's environment, for a checkout's Node.
 	private let environment: @Sendable () async -> [String: String]
 	/// A checkout's Node and the environment it runs in, once found.
 	private var node: (url: URL, environment: [String: String])?
 
 	/// The pi-roam `program` names, run with `home` as its home folder (the app's; a test's own); a checkout's runs
-	/// with the Node on the `PATH` of what `environment` gives, else `fallbackNode` (Homebrew's).
+	/// with the first compatible Node on the `PATH` of what `environment` gives, else in `fallbackNodes` (Homebrew's).
 	init(
-		_ program: Program, home: URL = .homeDirectory, fallbackNode: URL = PiRoamCommand.homebrewNode,
+		_ program: Program, home: URL = .homeDirectory, fallbackNodes: [URL] = PiRoamCommand.homebrewNodes,
 		environment: @escaping @Sendable () async -> [String: String] = { await LoginEnvironment.read() }
 	) {
 		self.program = program
 		self.home = home
-		self.fallbackNode = fallbackNode
+		self.fallbackNodes = fallbackNodes
 		self.environment = environment
 	}
 
-	/// Homebrew's Node on Apple silicon, the Macs the app runs on.
-	nonisolated static let homebrewNode = URL(filePath: "/opt/homebrew/bin/node")
+	/// Homebrew on Apple silicon: `node@26` as in the Makefile, then the unversioned Node.
+	nonisolated static let homebrewNodes = [
+		URL(filePath: "/opt/homebrew/opt/node@26/bin/node"), URL(filePath: "/opt/homebrew/bin/node"),
+	]
+
+	nonisolated private static let sourceFlags = ["--conditions=source", "--disable-warning=ExperimentalWarning"]
 
 	/// The app's pi-roam: the runtime copy's of the bundle's payload `payload` (its copies `copies`), else the checkout
 	/// the Info.plist of `bundle` names (`PiCheckout`, a Debug build's), else none.
@@ -101,22 +105,21 @@ final class PiRoamCommand {
 		case .checkout(let checkout):
 			let bin = checkout.appending(path: "apps/roam/src/bin.ts", directoryHint: .notDirectory)
 			guard await Self.exists(bin) else { throw PiRoamCommandError.noCheckout(checkout) }
-			let node = try await checkoutNode()
-			let flags = ["--conditions=source", "--disable-warning=ExperimentalWarning"]
-			return (
-				node.url, flags + [bin.path(percentEncoded: false)], piRoamEnvironment(node.environment, home: home)
-			)
+			let node = try await checkoutNode(in: checkout)
+			return (node.url, Self.sourceFlags + [bin.path(percentEncoded: false)], node.environment)
 		case .none:
 			throw PiRoamCommandError.noPiRoam
 		}
 	}
 
-	/// The Node a Debug build runs pi-roam with (`node(in:)`) and the login shell's environment: found once, looked for
-	/// again while there is none.
-	private func checkoutNode() async throws -> (url: URL, environment: [String: String]) {
+	/// The Node a Debug build runs pi-roam with and its environment: found once, looked for again while there is none.
+	private func checkoutNode(in checkout: URL) async throws -> (url: URL, environment: [String: String]) {
 		if let node { return node }
-		let environment = await environment()
-		guard let url = await Self.node(in: environment, else: fallbackNode) else { throw PiRoamCommandError.noNode }
+		let environment = piRoamEnvironment(await environment(), home: home)
+		let check = checkout.appending(path: "apps/roam/src/minimum-node.ts", directoryHint: .notDirectory)
+		guard let url = await Self.node(in: environment, home: home, check: check, fallbacks: fallbackNodes) else {
+			throw PiRoamCommandError.noNode
+		}
 		node = (url, environment)
 		return (url, environment)
 	}
@@ -126,14 +129,27 @@ final class PiRoamCommand {
 		FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
 	}
 
-	/// The first `node` in the folders of the `PATH` of the login shell's `environment`, else `fallback` (Homebrew's).
-	///
-	/// Only one that runs; no version is required. Off the caller's actor (`@concurrent`).
-	@concurrent private static func node(in environment: [String: String], else fallback: URL) async -> URL? {
+	/// The first Node on `PATH`, then in `fallbacks`, that passes the checkout's own version check.
+	@concurrent private static func node(
+		in environment: [String: String], home: URL, check: URL, fallbacks: [URL]
+	) async -> URL? {
 		let onPath = (environment["PATH"] ?? "").split(separator: ":").map {
 			URL(filePath: String($0), directoryHint: .isDirectory).appending(path: "node")
 		}
-		return (onPath + [fallback]).first(where: isExecutable)
+		// Run just the first import of bin.ts, not the whole CLI. Require an answer too: a broken shim can exit 0.
+		let probe = sourceFlags + ["--import", check.absoluteString, "--print", "process.release.name"]
+		// A stuck version manager must leave time for another Node, but not delay the list once per PATH entry.
+		let deadline = ContinuousClock.now + .seconds(10)
+		var tried = Set<URL>()
+		for url in onPath + fallbacks where tried.insert(url).inserted && isExecutable(url) {
+			let remaining = ContinuousClock.now.duration(to: deadline)
+			guard !Task.isCancelled, remaining > .zero else { return nil }
+			let result = try? await ChildProcess.run(
+				url, probe, environment: environment, directory: home, keepOutput: true,
+				deadline: min(.seconds(3), remaining))
+			if let result, result.end == .exited(0), result.output == Data("node\n".utf8) { return url }
+		}
+		return nil
 	}
 
 	/// Whether `url` is a regular file this user may run, links followed: a folder named `node` (nvm's

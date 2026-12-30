@@ -8,6 +8,11 @@
 //   default                          [switch]   (each Pi a SwiftUI row, PiMenuRow.swift)
 //   dev                              [switch]
 //   ─────
+//   Direct Connections
+//   <the saved Pis>                             (no switches)
+//   Add Connection…
+//   Forget Connection                       ›   (when there are saved Pis)
+//   ─────
 //   Radius                                      (the default Pi's Radius account)
 //   Signed in to Radius · <organization>        (signed out: Sign In to Radius… alone, in the browser)
 //   <the account's Pis>                         (other machines': This Mac's are under This Mac)
@@ -154,6 +159,10 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
 		let directory = models.directory
 		var sections: [[NSMenuItem]] = []
 		for source in directory.sources {
+			if let direct = source as? DirectSource {
+				sections.append(directSection(direct))
+				continue
+			}
 			if source === models.account {
 				sections.append(accountSection(source))
 				continue
@@ -201,6 +210,30 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
 		sections.append([quit])
 		// A separator of its own between each two: an item is in a menu once.
 		return sections.enumerated().flatMap { index, section in index == 0 ? section : [.separator()] + section }
+	}
+
+	/// Each saved Pi as a row, Add Connection… even with none, and the submenu for forgetting one.
+	private func directSection(_ source: DirectSource) -> [NSMenuItem] {
+		// A new store per replacement: don't keep a row (and its title) for every sign-in ever made.
+		let stores = Set(source.entries.map(\.storeID))
+		for id in rows.keys {
+			if case .direct(let store) = id, !stores.contains(store) { rows[id] = nil }
+		}
+		var items = [NSMenuItem.sectionHeader(title: source.title)] + listed(source)
+		items.append(
+			ActionItem(String(localized: "Add Connection…", bundle: .module)) { [open] in
+				DirectConnectionPanel.show(source) { open($0, .existingOrNew) }
+			})
+		guard !source.entries.isEmpty else { return items }
+		let forget = NSMenuItem(
+			title: String(localized: "Forget Connection", bundle: .module), action: nil, keyEquivalent: "")
+		let submenu = NSMenu()
+		for entry in source.entries {
+			submenu.addItem(ActionItem(entry.origin) { ForgetConnection.confirm(entry, in: source) })
+		}
+		forget.submenu = submenu
+		items.append(forget)
+		return items
 	}
 
 	/// The section of the default Pi's Radius account: who it is signed in as, its Pis and Sign Out, else Sign In.

@@ -43,6 +43,7 @@ struct PiApp: App {
 				.environment(delegate.appMove)
 				.environment(delegate.directory)
 				.environment(delegate.windows)
+				.environment(\.openPairedPi, delegate.pairedPiOpener)
 				.environment(delegate.downloads)
 				.environment(\.refreshPis, RefreshPisAction(directory: delegate.directory))
 		} defaultValue: {
@@ -58,7 +59,7 @@ struct PiApp: App {
 		.onChange(of: true, initial: true) { delegate.windowOpener.openWindow = openWindow }
 		.commands {
 			AppCommands(background: delegate.background)
-			PiCommands(windows: delegate.windows)
+			PiCommands(windows: delegate.windows, directory: delegate.directory, openPairedPi: delegate.pairedPiOpener)
 			UpdateCommands(updater: delegate.updater, localPis: delegate.localPis)
 			ReloadCommands()
 			DownloadsCommands(downloads: delegate.downloads)

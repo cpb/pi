@@ -23,6 +23,8 @@ import Observation
 public final class PiDirectory {
 	/// Its sources, in the order the menus show them.
 	let sources: [any PiSource]
+	/// Where the app keeps the person's direct connections, if present.
+	var direct: DirectSource? { sources.lazy.compactMap { $0 as? DirectSource }.first }
 	/// When the sources refresh.
 	private(set) var machine: PiDirectoryMachine
 
@@ -66,7 +68,7 @@ public final class PiDirectory {
 		pis.filter { pi in
 			switch pi.id {
 			case .local: pi.state.isOn
-			case .radius: false
+			case .radius, .direct: false
 			}
 		}
 	}

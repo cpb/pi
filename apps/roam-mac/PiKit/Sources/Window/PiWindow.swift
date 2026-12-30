@@ -69,28 +69,38 @@ public struct PiWindow: View {
 
 	/// The page of the window's Pi under the bar.
 	public var body: some View {
+		// A direct connection is listed from launch. Once forgotten (also on replacement), even a restored window
+		// must drop its page, never reopen its data store or pass its route to another sign-in at the same origin.
+		let listed = directory?.pi(value.pi)
+		let removed: Pi.ID? = if case .direct = value.pi, listed == nil { value.pi } else { nil }
+		let pi = removed == nil ? value.pi : .defaultPi
 		// A page of the window's Pi, made anew for each Pi it switches to and each link's page of that Pi. The link's
 		// page only for the Pi it was taken on: else a switch to another Pi would first build that Pi's page at the
 		// link's route, then the `onChange` clearing `linked` a second page.
-		let link = linked?.pi == value.pi ? linked : nil
-		PiPage(pi: value.pi, route: $routes[value.pi], linkedRoute: link?.route, windowPage: windowPage)
-			.id(PageIdentity(pi: value.pi, link: link?.id))
+		let link = linked?.pi == pi ? linked : nil
+		PiPage(pi: pi, route: $routes[pi], linkedRoute: link?.route, windowPage: windowPage)
+			.id(PageIdentity(pi: pi, link: link?.id))
 			.toolbar { WindowToolbar(windowPage: windowPage, value: $value, downloads: downloads) }
 			.toolbar(removing: .title)
 			.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
 			// A Pi of this Mac is named by its identity, a Radius Pi by its listing while the directory has it.
-			.navigationTitle(Text(verbatim: directory?.pi(value.pi)?.name ?? value.pi.name))
-			.focusedSceneValue(\.windowPi, value.pi)
+			.navigationTitle(Text(verbatim: listed?.name ?? pi.name))
+			.focusedSceneValue(\.windowPi, pi)
 			.focusedSceneValue(\.windowPage, windowPage)
 			.historyMoves(of: windowPage)
 			.pageReload(of: windowPage)
 			.windowDownloads(downloads, window: value.window)
 			.environment(\.openPi, windows.map { OpenPiAction(openWindow: openWindow, windows: $0) })
+			.onChange(of: removed, initial: true) { _, removed in
+				// The switcher may already have selected the replacement.
+				guard let removed, value.pi == removed else { return }
+				value.pi = .defaultPi
+			}
 			// An own Pi of the account that This Mac's Pi registered as is This Mac's: a window on its Radius identity
 			// (restored, say) takes the local one, so its switcher, its start, its cover and its routes are those of a
 			// window opened on it.
-			.onChange(of: directory?.pi(value.pi)?.id, initial: true) { _, found in
-				guard let found, found != value.pi else { return }
+			.onChange(of: listed?.id, initial: true) { _, found in
+				guard let found, value.pi == pi, found != pi else { return }
 				// The same Pi: its page made anew at the route this one shows (a link's until it shows another). Only a
 				// page of this Pi tells it: after a switch the model may still be the Pi before's (SwiftUI has not
 				// made the new page yet). Else the route remembered for this identity, else for the local one.

@@ -28,10 +28,10 @@ them, and the Pis of the Radius account the default Pi is signed in to ("Several
 another home, launch the app with `CFFIXED_USER_HOME=<home>`: every `pi-roam` the app runs gets its home folder as
 `HOME`. A Debug build carries no runtime and starts no Pi: while none answers, it waits, and its window says to start
 one with `pi-roam`, a named Pi's cover the command that starts it. It lists the Pis with its checkout's `pi-roam`, from
-source (after `npm ci --ignore-scripts && npm run build` at the root), on the first Node on the login shell's `PATH`,
-else Homebrew's. The packaged app starts its own default Pi, and a named Pi when the person picks it ("Starting the Pi",
-below). The menu bar item and what happens once the windows are closed: "The menu bar item" and "In the background",
-below.
+source (after `npm ci --ignore-scripts && npm run build` at the root), on the first compatible Node on the login
+shell's `PATH`, else Homebrew's `node@26`, then its unversioned `node`. The packaged app starts its own default Pi,
+and a named Pi when the person picks it ("Starting the Pi", below). The menu bar item and what happens once the
+windows are closed: "The menu bar item" and "In the background", below.
 
 ## Test
 

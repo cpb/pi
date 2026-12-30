@@ -245,6 +245,90 @@
       "comment": "Says in the alert why Pi Roam couldn't be moved to Applications and what to do: another app (not a copy of this one) has its name there. The first %@ is that app's name as the Finder shows it (as Pi Roam), the second the folder's (as Applications). The third %@ is this app's name (Pi Roam, the dev app's Pi Roam Dev)",
       "extractionState": "manual"
     },
+    "Direct Connections": {
+      "comment": "Header of the Pis added with device links, separate from This Mac and Radius",
+      "extractionState": "manual"
+    },
+    "Add Connection…": {
+      "comment": "File and Pi menus: opens a panel to paste a device link",
+      "extractionState": "manual"
+    },
+    "Connect to a Pi": {
+      "comment": "Title of the Add Connection panel",
+      "extractionState": "manual"
+    },
+    "Paste a one-time device link from the Pi you want to connect to.": {
+      "comment": "Add Connection: how to sign in",
+      "extractionState": "manual"
+    },
+    "Device link": {
+      "comment": "Add Connection: label of the secure field",
+      "extractionState": "manual"
+    },
+    "Paste": {
+      "comment": "Add Connection: pastes a device link from the clipboard",
+      "extractionState": "manual"
+    },
+    "Continue": {
+      "comment": "Add Connection: checks the pasted link and shows the address to confirm",
+      "extractionState": "manual"
+    },
+    "Paste a complete HTTPS device link, including the part after #.": {
+      "comment": "Add Connection: the paste was not a valid link",
+      "extractionState": "manual"
+    },
+    "Only connect if you trust this address:": {
+      "comment": "Add Connection: the HTTPS address follows, for the person to check before signing in",
+      "extractionState": "manual"
+    },
+    "This replaces the saved sign-in on this Mac. You may be signing in as someone else.": {
+      "comment": "Add Connection: a sign-in for this address already exists",
+      "extractionState": "manual"
+    },
+    "Connect": {
+      "comment": "Add Connection: signs in to a new Pi",
+      "extractionState": "manual"
+    },
+    "Replace": {
+      "comment": "Add Connection: replaces the existing connection with a new sign-in",
+      "extractionState": "manual"
+    },
+    "Connecting…": {
+      "comment": "Add Connection: sign-in is under way",
+      "extractionState": "manual"
+    },
+    "This connection changed. Try again with a new device link.": {
+      "comment": "The saved connection changed during confirmation or sign-in",
+      "extractionState": "manual"
+    },
+    "This device link was refused. It may have expired or already been used. Make a new link and try again.": {
+      "comment": "Add Connection: the server refused the device link",
+      "extractionState": "manual"
+    },
+    "Couldn’t sign in. Check the Pi’s address and your connection, then try again with a new device link.": {
+      "comment": "Add Connection: sign-in could not finish",
+      "extractionState": "manual"
+    },
+    "To sign in again, choose Add Connection… in the Pi switcher and paste a new device link.": {
+      "comment": "A direct connection's cover after sign-out or revocation",
+      "extractionState": "manual"
+    },
+    "Forget Connection": {
+      "comment": "The submenu listing the saved Pis that can be removed from this Mac",
+      "extractionState": "manual"
+    },
+    "Forget %@?": {
+      "comment": "Asks to remove a connection from this Mac. %@ is the Pi's HTTPS address",
+      "extractionState": "manual"
+    },
+    "This removes the sign-in from this Mac only. It doesn’t revoke access on the server.": {
+      "comment": "The effect of forgetting a direct connection",
+      "extractionState": "manual"
+    },
+    "Forget": {
+      "comment": "Removes the connection from this Mac after confirmation",
+      "extractionState": "manual"
+    },
     "Radius": {
       "comment": "The title of the menus' section of the Radius account's Pis while the account names no organization",
       "extractionState": "manual"

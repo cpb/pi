@@ -1,11 +1,11 @@
 // How a window reaches a Pi and signs in to it: one connection per kind of route, the shape of the Windows app's
-// `IPiChannel`. The window's table (WindowState.swift, shared with the Windows app) asks only these two things: the
-// origin of the Pi's page (`ask`), and a fresh one-time link that signs its data store in as the owner (`redeem`). Its
-// model (PageModel.swift) asks three more beside the table: how it waits before it asks again for a Pi that did not
-// answer (`PiWait`), what keeps the Pi's access up while the page runs, and whether a navigation of the page says the Pi
-// was lost. A Pi on this Mac is reached through its command channel (CommandChannel.swift): asked again every second,
-// whoever looks, nothing to keep up, never lost by a navigation. A Pi of the Radius account (RadiusSource.swift) is reached through Radius
-// (RadiusConnection.swift). Pis reached over HTTP come as other connections.
+// `IPiChannel`. The window's table (WindowState.swift) asks for the origin of the Pi's page (`ask`) and, where the
+// connection can issue one, a fresh link that signs its data store in (`redeem`). The model (PageModel.swift) also
+// asks how to wait for a Pi that did not answer (`PiWait`), what keeps the Pi's access up while the page runs, and
+// whether a navigation of the page says the Pi was lost. A Pi on this Mac is reached through its command channel
+// (CommandChannel.swift): asked again every second, whoever looks, nothing to keep up, never lost by a navigation.
+// A Pi of the Radius account is reached through Radius
+// (RadiusConnection.swift). A direct connection has only the sign-in its data store keeps (DirectConnection.swift).
 
 import Foundation
 
@@ -13,14 +13,21 @@ import Foundation
 protocol PiConnection {
 	/// How the window waits before it asks again for a Pi that did not answer.
 	var waiting: PiWait { get }
-	/// Asks whether the Pi runs, and gives the origin of its page.
+	/// Gives the origin of the Pi's page.
 	func origin() async throws -> URL
-	/// A fresh one-time link of the Pi at `origin` (as `origin()` gave it) that signs its page in as the owner.
+	/// Whether the window can ask for another sign-in when the kept one is missing or refused.
+	var canIssueSignInLink: Bool { get }
+	/// A fresh sign-in link of the Pi at `origin` (as `origin()` gave it), if the connection can issue one.
 	func signInLink(for origin: URL) async throws -> URL
 	/// Keeps the Pi's access up while the page runs, until the task is cancelled.
 	func keepUp() async
 	/// Whether a navigation of the page on `origin` to `url` says the Pi was lost, and the route it names.
 	func loss(at url: URL, from origin: URL) -> PiLoss?
+}
+
+extension PiConnection {
+	/// The command channel and Radius can both issue fresh links.
+	var canIssueSignInLink: Bool { true }
 }
 
 /// How a window waits before it asks again for a Pi that did not answer.
@@ -73,6 +80,10 @@ extension Pi.Route {
 				channel: channel, gateway: gateway, organization: organization, server: server,
 				cookies: DataStoreCookies(id: storeID))
 			return (connection, storeID)
+		case .direct(let origin, let storeID):
+			let entry = DirectEntry(origin: origin, storeID: storeID)
+			let connection = DirectConnection(entry: entry)
+			return (connection, connection.storeID)
 		}
 	}
 }

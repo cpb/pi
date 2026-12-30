@@ -8,7 +8,7 @@
 // titlebar area the page marks for dragging and answers free (TitlebarDrag.swift).
 //
 // The page reaches its Pi by the best route the directory of Pis knows (PiDirectory.swift), else as its identity says
-// (`Pi.ID.presumedRoute`: where Pi Roam keeps a Pi of that name, a Radius Pi through Radius); the start of a Pi of this
+// (`Pi.ID.presumedRoute`: a Pi of that name, a Radius Pi through Radius; never a direct Pi); the start of a Pi of this
 // Mac (LocalPis.swift) on its cover. As it goes (the window switching away), it tells the window the route it shows,
 // for the window to load again when it comes back to this Pi. When its Pi stops answering, its model asks the directory
 // anew (`refreshPis`), once per wait: the cover says what the directory then knows of it. It tells the window its model
@@ -72,7 +72,9 @@ struct PiPage: View {
 			if !state.isShown {
 				Cover(
 					state: state, moving: appMove?.phase.isMoving == true, local: model?.localPi?.state,
-					canStart: model?.localPi?.canStart == true, signIn: { model?.pageModel.signIn() },
+					canStart: model?.localPi?.canStart == true,
+					canIssueSignInLink: model?.pageModel.machine.canIssueSignInLink == true,
+					signIn: { model?.pageModel.signIn() },
 					showAnyway: { model?.pageModel.showAnyway() }, start: { localPis?.switchOn(pi) },
 					askAgain: { model?.pageModel.askAgain() },
 					named: pi == .defaultPi ? nil : directory.flatMap { NamedPiLine(pi, in: $0) })
@@ -80,13 +82,18 @@ struct PiPage: View {
 		}
 		.ignoresSafeArea()
 		.task {
+			// The connection may have been forgotten since SwiftUI made the view. Never open a store on a restored
+			// direct ID alone, even briefly while PiWindow switches away.
+			let listed = directory?.pi(pi)?.routes.first
+			if case .direct = pi, listed == nil { return }
 			let started = localPis?.start(of: pi)
 			let model =
 				self.model
 				?? PiWindowModel(
-					route: directory?.pi(pi)?.routes.first ?? pi.presumedRoute(),
+					route: listed ?? pi.presumedRoute(),
 					shown: linkedRoute ?? route, localPi: started, refreshPis: refreshPis, downloads: downloads)
 			self.model = model
+			if case .direct = pi, let listed { model.pageModel.direct = directory?.direct?.health(for: listed) }
 			windowPage.show(model, of: pi)
 			// The window's model, its page with it, lives as long as the run: a page switched away from goes once its
 			// requests end.
@@ -94,6 +101,7 @@ struct PiPage: View {
 			extendLifetime(model)
 		}
 		.onDisappear {
+			model?.pageModel.direct = nil
 			route = model?.pageModel.shownRoute ?? route
 			model?.detach()
 			windowPage.went(model)

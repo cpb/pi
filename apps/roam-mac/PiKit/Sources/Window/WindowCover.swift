@@ -11,7 +11,7 @@ import SwiftUI
 /// What the window shows while the page is not on screen: the page's background colour, so nothing flashes, with the
 /// window's state as a plain debug line and a loading indicator while it is on its way to the page.
 ///
-/// Signed out, it says so and offers Sign in (owner, 2026-12-04). The fallback, and a page slow to say `ready`, say
+/// Signed out, it offers Sign In or says how to add a direct connection again. The fallback, and a slow page, say
 /// what happened and offer Reload, plus Show anyway where a document of the Pi is there (ERNDL-1185, "Recovery"; the
 /// words proposed there). While the window waits for the Pi, it says where the app's start of it is (ERNDL-1198,
 /// decision 4, owner 2026-12-09; the words proposals until ERNDL-1213): the app's move to Applications, the runtime's
@@ -29,6 +29,8 @@ struct Cover: View {
 	let local: LocalPiState?
 	/// Whether the app can start the Pi: a Pi of this Mac, in a build that carries a runtime.
 	let canStart: Bool
+	/// Whether the cover can offer Sign In: not for a direct connection, which needs a new device link.
+	let canIssueSignInLink: Bool
 	/// Signs in again: the cover's Sign in and Reload.
 	let signIn: () -> Void
 	/// Shows the page as it is: the cover's Show anyway.
@@ -47,7 +49,16 @@ struct Cover: View {
 				if state.isLoading { ProgressView().controlSize(.small) }
 				if case .signedOut = state {
 					Text("Signed out of Pi", bundle: .module)
-					Button(String(localized: "Sign In", bundle: .module), action: signIn)
+					if canIssueSignInLink {
+						Button(String(localized: "Sign In", bundle: .module), action: signIn)
+					} else {
+						Text(
+							"To sign in again, choose Add Connection… in the Pi switcher and paste a new device link.",
+							bundle: .module
+						)
+						.multilineTextAlignment(.center)
+						.frame(maxWidth: 420)
+					}
 				}
 				if case .waitingForPi = state {
 					if moving {
@@ -208,13 +219,21 @@ enum NamedPiLine: Equatable {
 	/// answered yet, or the last answers failed).
 	@MainActor init?(_ id: Pi.ID, in directory: PiDirectory) {
 		let found = directory.pi(id)
+		// Direct connections have no status listing. The window itself tried the server and got no answer.
+		if case .direct = id {
+			guard let found else { return nil }
+			self = .notAnswering(name: found.name)
+			return
+		}
 		// An own Pi of the account that This Mac's Pi registered as is found as This Mac's.
 		if case .radius = found?.id ?? id {
 			self.init(radius: id, listed: found, in: directory)
 			return
 		}
 		guard let pi = found else {
-			let answered = directory.sources.contains { if case .loaded = $0.listing { true } else { false } }
+			let answered = directory.sources.contains { source in
+				if case .loaded = source.listing { source.lists(id) } else { false }
+			}
 			guard answered else { return nil }
 			self = .gone(name: id.name)
 			return

@@ -1,7 +1,7 @@
 // The pi-roam command the app runs to list this Mac's Pis (PiRoamCommand.swift), on a payload the test makes
 // (StandInRuntime, Support/StandInRuntime.swift), whose stand-in Node acts as `pi-roam list --json`: a Release app runs
 // its runtime copy's pi-roam with the copy's Node, in the app's own environment, from the home folder, its output kept;
-// a Debug build runs its checkout's `apps/roam/src/bin.ts` from source with the first Node on the login shell's `PATH`
+// a Debug build runs its checkout's `apps/roam/src/bin.ts` with the first compatible Node on the login shell's `PATH`
 // (a folder or a socket named `node` is none, a link to one is), else Homebrew's, in that environment, read once; every
 // pi-roam runs with its home folder (the app's) as `HOME`; a checkout without Pi Roam fails, and so does no Node, which
 // is looked for again; with neither payload nor checkout there is no pi-roam; the app's pi-roam is its payload's, else
@@ -13,7 +13,7 @@ import Testing
 
 @testable import PiKit
 
-@Suite(.timeLimit(.minutes(1))) @MainActor struct PiRoamCommandTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) @MainActor struct PiRoamCommandTests {
 	/// The home folder as a program's working directory says it.
 	static var home: String {
 		let home = URL.homeDirectory.path(percentEncoded: false)
@@ -22,10 +22,13 @@ import Testing
 
 	/// A checkout in the folder of `fixture`, with Pi Roam's command if `withPiRoam`.
 	private static func checkout(in fixture: StandInRuntime, withPiRoam: Bool = true) throws -> URL {
-		let checkout = fixture.folder.appending(path: "checkout", directoryHint: .isDirectory)
+		let checkout = fixture.folder.appending(path: "checkout #1", directoryHint: .isDirectory)
 		let src = checkout.appending(path: "apps/roam/src", directoryHint: .isDirectory)
 		try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
-		if withPiRoam { try Data().write(to: src.appending(path: "bin.ts")) }
+		if withPiRoam {
+			try Data().write(to: src.appending(path: "bin.ts"))
+			try Data().write(to: src.appending(path: "minimum-node.ts"))
+		}
 		return checkout
 	}
 
@@ -64,11 +67,15 @@ import Testing
 			#expect(outcome.end == .exited(0))
 		}
 		let node = fixture.payload.appending(path: "node/bin/node").path(percentEncoded: false)
+		let check = checkout.appending(path: "apps/roam/src/minimum-node.ts").absoluteString
+		let probe =
+			"\(node) --conditions=source --disable-warning=ExperimentalWarning --import \(check)"
+			+ " --print process.release.name"
 		let bin = checkout.appending(path: "apps/roam/src/bin.ts").path(percentEncoded: false)
 		let run =
 			"\(node) --conditions=source --disable-warning=ExperimentalWarning \(bin) list --json"
 			+ "|cwd=\(Self.home)|mark=login"
-		#expect(fixture.runs == [run, run])
+		#expect(fixture.runs == [probe, run, run])
 		#expect(reads.count == 1, "the login shell read once")
 	}
 
@@ -134,7 +141,7 @@ import Testing
 		}
 		let outcome = try await roam.run(["list", "--json"], deadline: .seconds(30))
 		#expect(outcome.end == .exited(0))
-		#expect(fixture.runs.count == 1 && fixture.runs.allSatisfy { $0.hasPrefix("\(bin)/node ") }, "\(fixture.runs)")
+		#expect(fixture.runs.count == 2 && fixture.runs.allSatisfy { $0.hasPrefix("\(bin)/node ") }, "\(fixture.runs)")
 	}
 
 	@Test func aLinkToNodeOnThePathIsNode() async throws {
@@ -143,15 +150,15 @@ import Testing
 		try Data(#"{"v":1,"pis":[]}"#.utf8).write(to: fixture.listing)
 		let links = fixture.folder.appending(path: "links", directoryHint: .isDirectory)
 		try FileManager.default.createDirectory(at: links, withIntermediateDirectories: true)
-		try FileManager.default.createSymbolicLink(
-			at: links.appending(path: "node"), withDestinationURL: fixture.payload.appending(path: "node/bin/node"))
-		let roam = PiRoamCommand(.checkout(try Self.checkout(in: fixture))) {
+		let homebrew = fixture.payload.appending(path: "node/bin/node")
+		try FileManager.default.createSymbolicLink(at: links.appending(path: "node"), withDestinationURL: homebrew)
+		let roam = PiRoamCommand(.checkout(try Self.checkout(in: fixture)), fallbackNodes: [homebrew]) {
 			["PATH": "\(links.path(percentEncoded: false)):/usr/bin:/bin"]
 		}
 		let outcome = try await roam.run(["list", "--json"], deadline: .seconds(30))
 		#expect(outcome.end == .exited(0))
 		let link = links.appending(path: "node").path(percentEncoded: false)
-		#expect(fixture.runs.count == 1 && fixture.runs.allSatisfy { $0.hasPrefix("\(link) ") }, "\(fixture.runs)")
+		#expect(fixture.runs.count == 2 && fixture.runs.allSatisfy { $0.hasPrefix("\(link) ") }, "\(fixture.runs)")
 	}
 
 	/// A Unix socket bound at `path`, its descriptor.
@@ -179,14 +186,62 @@ import Testing
 		defer { fixture.done() }
 		try Data(#"{"v":1,"pis":[]}"#.utf8).write(to: fixture.listing)
 		let homebrew = fixture.payload.appending(path: "node/bin/node")
-		let roam = PiRoamCommand(.checkout(try Self.checkout(in: fixture)), fallbackNode: homebrew) {
+		let roam = PiRoamCommand(.checkout(try Self.checkout(in: fixture)), fallbackNodes: [homebrew]) {
 			["PATH": "/usr/bin:/bin"]
 		}
 		let outcome = try await roam.run(["list", "--json"], deadline: .seconds(30))
 		#expect(outcome.end == .exited(0))
 		let node = homebrew.path(percentEncoded: false)
-		#expect(fixture.runs.count == 1 && fixture.runs.allSatisfy { $0.hasPrefix("\(node) ") }, "\(fixture.runs)")
-		#expect(PiRoamCommand.homebrewNode == URL(filePath: "/opt/homebrew/bin/node"))
+		#expect(fixture.runs.count == 2 && fixture.runs.allSatisfy { $0.hasPrefix("\(node) ") }, "\(fixture.runs)")
+		#expect(
+			PiRoamCommand.homebrewNodes == [
+				URL(filePath: "/opt/homebrew/opt/node@26/bin/node"), URL(filePath: "/opt/homebrew/bin/node"),
+			])
+	}
+
+	@Test func anOldNodeOnThePathDoesNotHideHomebrewsCompatibleNode() async throws {
+		let fixture = try StandInRuntime()
+		defer { fixture.done() }
+		try Data(#"{"v":1,"pis":[]}"#.utf8).write(to: fixture.listing)
+		let old = fixture.folder.appending(path: "node")
+		let script = """
+			#!/bin/sh
+			echo "$0 $*" >> '\(fixture.record.path)'
+			echo 'pi-roam: needs Node 26.15.1 or newer; this is Node 24.14.0' >&2
+			exit 1
+			"""
+		try Data(script.utf8).write(to: old)
+		try #require(chmod(old.path, 0o755) == 0)
+		let homebrew = fixture.payload.appending(path: "node/bin/node")
+		let checkout = try Self.checkout(in: fixture)
+		let roam = PiRoamCommand(.checkout(checkout), fallbackNodes: [homebrew]) {
+			["PATH": "\(fixture.folder.path):\(fixture.folder.path)"]
+		}
+		for _ in 0..<2 {
+			let outcome = try await roam.run(["list", "--json"], deadline: .seconds(30))
+			#expect(outcome.end == .exited(0))
+		}
+		let check = checkout.appending(path: "apps/roam/src/minimum-node.ts").absoluteString
+		let probe =
+			"--conditions=source --disable-warning=ExperimentalWarning --import \(check) --print process.release.name"
+		let bin = checkout.appending(path: "apps/roam/src/bin.ts").path
+		let run =
+			"\(homebrew.path) --conditions=source --disable-warning=ExperimentalWarning \(bin) list --json"
+			+ "|cwd=\(Self.home)|mark="
+		#expect(fixture.runs == ["\(old.path) \(probe)", "\(homebrew.path) \(probe)", run, run])
+	}
+
+	@Test(arguments: ["echo node; exit 1", "exit 0"])
+	func aFailedOrSilentNodeProbeIsNoNode(_ script: String) async throws {
+		let fixture = try StandInRuntime()
+		defer { fixture.done() }
+		let node = fixture.folder.appending(path: "node")
+		try Data("#!/bin/sh\n\(script)\n".utf8).write(to: node)
+		try #require(chmod(node.path, 0o755) == 0)
+		let roam = PiRoamCommand(.checkout(try Self.checkout(in: fixture)), fallbackNodes: [node]) { [:] }
+		await #expect(throws: PiRoamCommandError.noNode) {
+			try await roam.run(["list", "--json"], deadline: .seconds(30))
+		}
 	}
 
 	@Test func noNodeFailsAndNodeIsLookedForAgain() async throws {
@@ -196,7 +251,7 @@ import Testing
 		let tools = fixture.folder.appending(path: "tools", directoryHint: .isDirectory)
 		try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
 		let roam = PiRoamCommand(
-			.checkout(try Self.checkout(in: fixture)), fallbackNode: fixture.folder.appending(path: "no-node")
+			.checkout(try Self.checkout(in: fixture)), fallbackNodes: [fixture.folder.appending(path: "no-node")]
 		) {
 			["PATH": "\(tools.path(percentEncoded: false)):/usr/bin:/bin"]
 		}

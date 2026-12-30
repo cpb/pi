@@ -1,6 +1,6 @@
 // A payload the tests make (StandInRuntime), shared by the start's, the runtime copies', Pi Roam's and This Mac's
-// tests: its Node a stand-in script that records how it is run and acts as `node --version`, `pi-roam start` and
-// `pi-roam list --json`.
+// tests: its Node a stand-in script that records how it is run and answers `node --version`, the checkout's version
+// check, `pi-roam start` and `pi-roam list --json`.
 
 import CryptoKit
 import Darwin
@@ -40,8 +40,9 @@ struct StandInRuntime {
 		let node = """
 			#!/bin/sh
 			exec 3>&1
-			if [ "$1" = --version ]; then echo "$0 --version" >> '\(record.path)'; echo v26.13.1; exit 0; fi
+			if [ "$1" = --version ]; then echo "$0 --version" >> '\(record.path)'; echo v26.15.1; exit 0; fi
 			line="$0 $*"
+			if [ "$3" = --import ]; then echo "$line" >> '\(record.path)'; echo node; exit 0; fi
 			echo "$HOME" >> '\(homesRecord.path)'
 			case " $* " in *" list --json ")
 				printf '%s|cwd=%s|mark=%s\\n' "$line" "$(pwd)" "$PI_TEST_MARK" >> '\(record.path)'
@@ -59,7 +60,7 @@ struct StandInRuntime {
 			echo "Pi Roam on x, port 1. Open http://127.0.0.1:1/_pi-roam/sign-in/owner/#secret"
 			"""
 		let files = [
-			"build.json": #"{ "commit": "abc123", "committedAt": "2026-12-01T15:04:05Z", "node": "v26.13.1" }"#,
+			"build.json": #"{ "commit": "abc123", "committedAt": "2026-12-01T15:04:05Z", "node": "v26.15.1" }"#,
 			"node/bin/node": node,
 			Self.roam: "the command",
 		]

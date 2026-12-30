@@ -4,8 +4,8 @@
 // the window to that Pi; ⌥ held as it is picked opens it in a new window instead. It is the bar's, above the page and
 // its cover, so a window whose Pi does not answer can switch.
 //
-// The pick goes through a binding of its own, not one to the window's value by key path: its setter reads the pick's
-// event first, and with ⌥ opens a window rather than setting anything (`pick(_:in:with:)`).
+// The menu reads the pick's event before setting the binding: with ⌥ it opens another window. For Add Connection…
+// that decision is made at the pick too, not when the sign-in finishes.
 //
 // The page learns its rectangle as the region `pi-switcher`, measured as the window buttons are (ToolbarControl.swift):
 // the marker is on the menu, not in its label, which SwiftUI puts in no view of the window.
@@ -18,26 +18,13 @@ struct PiSwitcher: View {
 	@Binding var value: PiWindow.Value
 	/// The app's directory of Pis (the app gives it), if any.
 	@Environment(PiDirectory.self) private var directory: PiDirectory?
-	@Environment(\.openPi) private var openPi
 
 	var body: some View {
 		let pi = directory?.pi(value.pi)
 		let name = pi?.name ?? value.pi.name
 		Menu {
 			if let directory {
-				PiMenuContent(
-					directory: directory,
-					pick: .window(
-						Binding(
-							get: { value.pi },
-							set: { picked in
-								switch Self.pick(picked, in: value.pi, with: NSApp.currentEvent) {
-								case .switchTo(let pi): value.pi = pi
-								case .open(let pi): openPi?(pi)
-								case .none: break
-								}
-							})),
-					menu: .switcher)
+				PiMenuContent(directory: directory, pick: .window($value.pi), menu: .switcher)
 			}
 		} label: {
 			HStack(spacing: 6) {
@@ -62,6 +49,21 @@ struct PiSwitcher: View {
 		String(
 			localized: "Pi switcher's value", defaultValue: "\(name), \(state.words)", bundle: .module,
 			comment: "The Pi switcher's value: the Pi's name, its state")
+	}
+
+	/// Captures Add Connection… at the pick, not the unrelated event current once pairing finishes.
+	///
+	/// If the switcher's window closes or switches meanwhile, open a new window instead.
+	static func afterPairing(
+		selection: Binding<Pi.ID>, window: NSWindow?, event: NSEvent?, open: @escaping @MainActor (Pi.ID) -> Void
+	) -> @MainActor (Pi.ID) -> Void {
+		if PiMenuContent.asksForNewWindow(event) { return open }
+		let before = selection.wrappedValue
+		return { [weak window] id in
+			guard let window, window.isVisible, selection.wrappedValue == before else { return open(id) }
+			selection.wrappedValue = id
+			window.makeKeyAndOrderFront(nil)
+		}
 	}
 
 	/// What a pick does.

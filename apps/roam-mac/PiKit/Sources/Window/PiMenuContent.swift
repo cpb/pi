@@ -7,7 +7,8 @@
 // Radius…": in the person's browser, BrowserSignIn.swift, no window of the app's). One whose account is not offered
 // Pis, or that cannot list where it asks (an older default Pi), is left out. Which menu it fills is a value of its own
 // (`Menu`). The Pis are the directory's of the source (`PiDirectory.pis(of:)`: an own Pi of the account that This
-// Mac's Pi registered as is This Mac's); the Pis others share with the account follow its own in a section of their
+// Mac's Pi registered as is This Mac's). Direct Connections offers Add Connection… even before the first Pi is
+// added (DirectConnectionPanel.swift). The Pis others share with the account follow its own in a section of their
 // own, "Shared with you". A Pi the app cannot show (a p2 Pi of the Radius account) is listed, disabled, with a line
 // saying so. SwiftUI keeps the menu AppKit draws in step with the directory, also while it is open: when it opens, the
 // directory refreshes by itself (any menu's tracking, PiDirectory.swift), and an answer that comes meanwhile shows in
@@ -53,6 +54,8 @@ struct PiMenuContent: View {
 	let pick: Pick
 	/// Which menu it fills.
 	let menu: Menu
+	@Environment(\.openPi) private var openPi
+	@Environment(\.openPairedPi) private var openPairedPi
 
 	var body: some View {
 		ForEach(directory.sources, id: \.identity) { source in
@@ -76,10 +79,36 @@ struct PiMenuContent: View {
 			case .loaded, .notEnabled, .unavailable: EmptyView()
 			}
 			items(pis.filter { !$0.shared })
+			if let direct = source as? DirectSource {
+				Button(LocalizedStringResource("Add Connection…", bundle: #bundle)) { add(direct) }
+				if !direct.entries.isEmpty {
+					SwiftUI.Menu(String(localized: "Forget Connection", bundle: .module)) {
+						ForEach(direct.entries, id: \.storeID) { entry in
+							Button(entry.origin) { ForgetConnection.confirm(entry, in: direct) }
+						}
+					}
+				}
+			}
 		}
 		let shared = pis.filter(\.shared)
 		if !shared.isEmpty {
 			Section(String(localized: "Shared with you", bundle: .module)) { items(shared) }
+		}
+	}
+
+	/// Only a switcher can reuse a window: a new Pi always has a new identity.
+	private func add(_ source: DirectSource) {
+		guard let openPairedPi else { return }
+		switch pick {
+		case .window(let selection):
+			let show = PiSwitcher.afterPairing(
+				selection: selection, window: NSApp.mainWindow, event: NSApp.currentEvent
+			) {
+				openPairedPi($0)
+			}
+			DirectConnectionPanel.show(source, open: show)
+		case .open:
+			DirectConnectionPanel.show(source) { openPairedPi($0) }
 		}
 	}
 
@@ -94,7 +123,11 @@ struct PiMenuContent: View {
 					isOn: Binding(
 						get: { selection.wrappedValue == pi.id },
 						set: { _ in
-							selection.wrappedValue = pi.id
+							switch PiSwitcher.pick(pi.id, in: selection.wrappedValue, with: NSApp.currentEvent) {
+							case .switchTo(let id): selection.wrappedValue = id
+							case .open(let id): openPi?(id)
+							case .none: break
+							}
 							directory.localPis?.picked(pi)
 						})
 				) {
